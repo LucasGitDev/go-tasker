@@ -55,7 +55,7 @@ Este projeto tem como objetivo evidenciar, de forma visual e prática, que gorou
 - **Go**: Linguagem principal
 - **Gin**: Framework web para API REST
 - **HTML/CSS/JavaScript**: Dashboard frontend
-- **k6**: Ferramenta de teste de carga
+- **Script Go**: Produtor de tarefas para testes de carga
 
 ## 📦 Instalação e Execução
 
@@ -89,15 +89,14 @@ O servidor será iniciado na porta `8080` por padrão. As configurações podem 
 
 ## 🧪 Testes de Carga
 
-### Executando com k6
+### Executando Testes de Carga
 
 ```bash
-# Instale o k6 (se necessário)
-# macOS: brew install k6
-# Linux: https://k6.io/docs/getting-started/installation/
+# Execute o servidor em um terminal
+go run cmd/server/main.go
 
-# Execute o teste de carga
-k6 run scripts/load-test.js
+# Em outro terminal, execute o produtor de tarefas
+go run cmd/producer/main.go
 ```
 
 ### Cenários de Teste
@@ -128,8 +127,9 @@ go-tasks/
 │   ├── worker/          # Pool de workers
 │   ├── metrics/         # Coletor de métricas
 │   └── dashboard/       # Templates e assets do dashboard
-├── scripts/
-│   └── load-test.js     # Scripts de teste k6
+├── cmd/
+│   ├── server/          # Servidor principal da API
+│   └── producer/        # Produtor de tarefas para testes
 ├── go.mod
 ├── go.sum
 └── README.md
