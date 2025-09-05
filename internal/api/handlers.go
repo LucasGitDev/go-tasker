@@ -202,7 +202,22 @@ func (h *Handlers) GetTimeline(c *gin.Context) {
 
 	// Ordena por timestamp (mais recente primeiro)
 	sort.Slice(timeline, func(i, j int) bool {
-		return timeline[i]["timestamp"].(time.Time).After(timeline[j]["timestamp"].(time.Time))
+		var timeI, timeJ time.Time
+		
+		// Trata tanto time.Time quanto *time.Time
+		if t, ok := timeline[i]["timestamp"].(time.Time); ok {
+			timeI = t
+		} else if t, ok := timeline[i]["timestamp"].(*time.Time); ok && t != nil {
+			timeI = *t
+		}
+		
+		if t, ok := timeline[j]["timestamp"].(time.Time); ok {
+			timeJ = t
+		} else if t, ok := timeline[j]["timestamp"].(*time.Time); ok && t != nil {
+			timeJ = *t
+		}
+		
+		return timeI.After(timeJ)
 	})
 
 	c.JSON(http.StatusOK, gin.H{

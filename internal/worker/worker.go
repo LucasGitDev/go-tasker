@@ -84,6 +84,8 @@ func (w *Worker) processNextTask(task *types.Task) {
 
 	// Atualiza o coletor com o status da tarefa
 	task.Status = types.TaskStatusRunning
+	now := time.Now()
+	task.StartedAt = &now
 	w.collector.UpdateTask(task)
 
 	// Executa a tarefa
@@ -112,12 +114,22 @@ func (w *Worker) processNextTask(task *types.Task) {
 	w.mu.Unlock()
 
 	// Atualiza o coletor com o resultado final
+	completedAt := time.Now()
+	task.CompletedAt = &completedAt
+
 	if err != nil {
 		task.Status = types.TaskStatusFailed
 		task.Error = err.Error()
 	} else {
 		task.Status = types.TaskStatusCompleted
 	}
+
+	// Calcula duração total
+	if task.StartedAt != nil {
+		duration := completedAt.Sub(*task.StartedAt)
+		task.Duration = &duration
+	}
+
 	w.collector.UpdateTask(task)
 
 	// Notifica o pool que a tarefa foi concluída

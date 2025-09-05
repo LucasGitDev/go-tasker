@@ -961,11 +961,6 @@ func (h *DashboardHandler) ServeTimelineDashboardGin(c *gin.Context) {
         .header h1 { font-size: 2.5rem; margin-bottom: 10px; text-shadow: 2px 2px 4px rgba(0,0,0,0.3); }
         .header p { font-size: 1.1rem; opacity: 0.9; }
         
-        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 30px; }
-        .stat-card { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 8px 25px rgba(0,0,0,0.1); }
-        .stat-card h3 { color: #667eea; margin-bottom: 10px; font-size: 1rem; text-transform: uppercase; letter-spacing: 1px; }
-        .stat-value { font-size: 2rem; font-weight: bold; color: #333; margin-bottom: 5px; }
-        .stat-label { color: #666; font-size: 0.85rem; }
         
         .timeline-section { background: white; border-radius: 15px; padding: 25px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); margin-bottom: 30px; }
         .timeline-section h3 { color: #667eea; margin-bottom: 20px; font-size: 1.3rem; }
@@ -1025,7 +1020,6 @@ func (h *DashboardHandler) ServeTimelineDashboardGin(c *gin.Context) {
         .filter-group button:hover { background: #5a6fd8; }
         
         @media (max-width: 768px) { 
-            .stats-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } 
             .header h1 { font-size: 2rem; } 
             .filter-group { flex-direction: column; align-items: stretch; }
         }
@@ -1045,33 +1039,6 @@ func (h *DashboardHandler) ServeTimelineDashboardGin(c *gin.Context) {
         <div id="error" class="error" style="display: none;"></div>
 
         <div id="dashboard" style="display: none;">
-            <div class="stats-grid">
-                <div class="stat-card">
-                    <h3>📊 Total de Eventos</h3>
-                    <div class="stat-value" id="total-events">-</div>
-                    <div class="stat-label">Eventos na timeline</div>
-                </div>
-                <div class="stat-card">
-                    <h3>✅ Tarefas Concluídas</h3>
-                    <div class="stat-value" id="completed-tasks">-</div>
-                    <div class="stat-label">Sucessos</div>
-                </div>
-                <div class="stat-card">
-                    <h3>❌ Tarefas Falharam</h3>
-                    <div class="stat-value" id="failed-tasks">-</div>
-                    <div class="stat-label">Falhas</div>
-                </div>
-                <div class="stat-card">
-                    <h3>⏳ Tarefas Pendentes</h3>
-                    <div class="stat-value" id="pending-tasks">-</div>
-                    <div class="stat-label">Aguardando</div>
-                </div>
-                <div class="stat-card">
-                    <h3>🔄 Tarefas Executando</h3>
-                    <div class="stat-value" id="running-tasks">-</div>
-                    <div class="stat-label">Em progresso</div>
-                </div>
-            </div>
 
             <div class="filters">
                 <div class="filter-group">
@@ -1158,7 +1125,6 @@ func (h *DashboardHandler) ServeTimelineDashboardGin(c *gin.Context) {
                 const data = await response.json();
                 timelineData = data.timeline || [];
                 
-                updateStats();
                 renderTimeline();
                 showDashboard();
                 hideError();
@@ -1170,22 +1136,6 @@ func (h *DashboardHandler) ServeTimelineDashboardGin(c *gin.Context) {
             }
         }
 
-        // Atualiza estatísticas
-        function updateStats() {
-            const stats = {
-                total: timelineData.length,
-                completed: timelineData.filter(e => e.event_type === 'completed').length,
-                failed: timelineData.filter(e => e.event_type === 'failed').length,
-                pending: timelineData.filter(e => e.status === 'pending').length,
-                running: timelineData.filter(e => e.status === 'running').length
-            };
-
-            safeUpdateText('total-events', stats.total);
-            safeUpdateText('completed-tasks', stats.completed);
-            safeUpdateText('failed-tasks', stats.failed);
-            safeUpdateText('pending-tasks', stats.pending);
-            safeUpdateText('running-tasks', stats.running);
-        }
 
         // Renderiza a timeline
         function renderTimeline() {
