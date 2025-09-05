@@ -1,7 +1,9 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
@@ -113,6 +115,17 @@ func (h *Handlers) GetTask(c *gin.Context) {
 func (h *Handlers) GetAnalytics(c *gin.Context) {
 	metrics := h.collector.GetMetrics()
 
+	// Obtém todas as tarefas para mostrar no dashboard
+	allTasks := h.collector.GetAllTasks()
+
+	// Filtra tarefas ativas (pending, running)
+	var activeTasks []*types.Task
+	for _, task := range allTasks {
+		if task.Status == types.TaskStatusPending || task.Status == types.TaskStatusRunning {
+			activeTasks = append(activeTasks, task)
+		}
+	}
+
 	// Adiciona informações adicionais
 	response := gin.H{
 		"metrics":           metrics,
@@ -120,9 +133,83 @@ func (h *Handlers) GetAnalytics(c *gin.Context) {
 		"worker_pool_stats": h.workerPool.GetStats(),
 		"workers":           h.workerPool.GetWorkers(),
 		"timestamp":         time.Now(),
+		"active_tasks":      activeTasks,
+		"total_tasks":       len(allTasks),
 	}
 
 	c.JSON(http.StatusOK, response)
+}
+
+// GetTimeline retorna a linha do tempo de eventos das tarefas
+func (h *Handlers) GetTimeline(c *gin.Context) {
+	allTasks := h.collector.GetAllTasks()
+
+	// Cria linha do tempo com eventos
+	var timeline []gin.H
+	for _, task := range allTasks {
+		// Evento de criação
+		timeline = append(timeline, gin.H{
+			"task_id":    task.ID,
+			"event_type": "created",
+			"timestamp":  task.CreatedAt,
+			"message":    fmt.Sprintf("Tarefa %s criada", task.ID),
+			"status":     task.Status,
+			"progress":   task.Progress,
+		})
+
+		// Se a tarefa foi iniciada
+		if task.Status == types.TaskStatusRunning || task.Status == types.TaskStatusCompleted || task.Status == types.TaskStatusFailed {
+			if task.StartedAt != nil {
+				timeline = append(timeline, gin.H{
+					"task_id":    task.ID,
+					"event_type": "started",
+					"timestamp":  task.StartedAt,
+					"message":    fmt.Sprintf("Tarefa %s iniciada", task.ID),
+					"status":     task.Status,
+					"progress":   task.Progress,
+				})
+			}
+		}
+
+		// Se a tarefa foi concluída
+		if task.Status == types.TaskStatusCompleted {
+			if task.CompletedAt != nil {
+				timeline = append(timeline, gin.H{
+					"task_id":    task.ID,
+					"event_type": "completed",
+					"timestamp":  task.CompletedAt,
+					"message":    fmt.Sprintf("Tarefa %s concluída com sucesso", task.ID),
+					"status":     task.Status,
+					"progress":   100,
+				})
+			}
+		}
+
+		// Se a tarefa falhou
+		if task.Status == types.TaskStatusFailed {
+			if task.CompletedAt != nil {
+				timeline = append(timeline, gin.H{
+					"task_id":    task.ID,
+					"event_type": "failed",
+					"timestamp":  task.CompletedAt,
+					"message":    fmt.Sprintf("Tarefa %s falhou: %s", task.ID, task.Error),
+					"status":     task.Status,
+					"progress":   task.Progress,
+				})
+			}
+		}
+	}
+
+	// Ordena por timestamp (mais recente primeiro)
+	sort.Slice(timeline, func(i, j int) bool {
+		return timeline[i]["timestamp"].(time.Time).After(timeline[j]["timestamp"].(time.Time))
+	})
+
+	c.JSON(http.StatusOK, gin.H{
+		"timeline":     timeline,
+		"total_events": len(timeline),
+		"timestamp":    time.Now(),
+	})
 }
 
 // GetSystemStatus retorna o status geral do sistema
@@ -180,6 +267,7 @@ func (h *Handlers) GetTasks(c *gin.Context) {
 		end = total
 	}
 
+	// Aplica paginação
 	tasks := allTasks[start:end]
 
 	c.JSON(http.StatusOK, gin.H{

@@ -19,6 +19,8 @@ type Collector struct {
 	stats      *types.Metrics
 	history    []*types.Metrics
 	maxHistory int
+	lastUpdate time.Time
+	metrics    *types.Metrics
 }
 
 // NewCollector cria um novo coletor de métricas
@@ -31,6 +33,22 @@ func NewCollector(taskQueue *queue.TaskQueue, workerPool *worker.WorkerPool) *Co
 		stats:      &types.Metrics{},
 		history:    make([]*types.Metrics, 0),
 		maxHistory: 100, // Mantém histórico das últimas 100 medições
+		lastUpdate: time.Now(),
+		metrics:    &types.Metrics{},
+	}
+}
+
+// SetWorkerPool atualiza o worker pool do coletor
+func (c *Collector) SetWorkerPool(workerPool *worker.WorkerPool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.workerPool = workerPool
+}
+
+// TaskCompleted notifica que uma tarefa foi concluída
+func (c *Collector) TaskCompleted() {
+	if c.workerPool != nil {
+		c.workerPool.TaskCompleted()
 	}
 }
 
@@ -86,8 +104,11 @@ func (c *Collector) GetMetrics() *types.Metrics {
 	defer c.mu.RUnlock()
 
 	// Retorna uma cópia das métricas atuais
-	metrics := *c.stats
-	return &metrics
+	if c.metrics != nil {
+		metrics := *c.metrics
+		return &metrics
+	}
+	return &types.Metrics{}
 }
 
 // GetHistory retorna o histórico de métricas
@@ -100,19 +121,14 @@ func (c *Collector) GetHistory() []*types.Metrics {
 	return history
 }
 
-// updateMetrics atualiza as métricas baseadas no estado atual
+// updateMetrics atualiza as métricas agregadas
 func (c *Collector) updateMetrics() {
 	now := time.Now()
 
 	// Conta tarefas por status
-	pending := 0
-	running := 0
-	completed := 0
-	failed := 0
-	timeout := 0
-
+	var pending, running, completed, failed int
 	var totalDuration time.Duration
-	var successCount int
+	var processedCount int
 
 	for _, task := range c.tasks {
 		switch task.Status {
@@ -122,71 +138,79 @@ func (c *Collector) updateMetrics() {
 			running++
 		case types.TaskStatusCompleted:
 			completed++
-			successCount++
+			processedCount++
 			if task.Duration != nil {
 				totalDuration += *task.Duration
 			}
 		case types.TaskStatusFailed:
 			failed++
-		case types.TaskStatusTimeout:
-			timeout++
+			processedCount++
+			if task.Duration != nil {
+				totalDuration += *task.Duration
+			}
 		}
 	}
 
-	// Calcula métricas da fila
-	queueSize := c.queue.Size()
-	queueCapacity := c.queue.Capacity()
-	queueUtilization := c.queue.Utilization()
+	// Calcula métricas
+	var avgDuration float64
+	var successRate float64
 
-	// Obtém estatísticas do pool de workers
-	poolStats := c.workerPool.GetStats()
-	workerUtilization := c.workerPool.Utilization()
+	if processedCount > 0 {
+		avgDuration = totalDuration.Seconds() / float64(processedCount)
+		successCount := completed
+		successRate = float64(successCount) / float64(processedCount) * 100
+	}
 
 	// Calcula throughput (tarefas por segundo)
-	uptime := now.Sub(c.startTime)
 	var throughput float64
-	if uptime > 0 {
-		throughput = float64(completed+failed+timeout) / uptime.Seconds()
+	if !c.lastUpdate.IsZero() {
+		timeDiff := now.Sub(c.lastUpdate).Seconds()
+		if timeDiff > 0 {
+			throughput = float64(processedCount) / timeDiff
+		}
 	}
 
-	// Calcula duração média
-	var avgDuration float64
-	if successCount > 0 {
-		avgDuration = totalDuration.Seconds() / float64(successCount)
+	// Obtém estatísticas da fila e do pool de workers
+	var queueSize, queueCapacity int
+	var workerUtilization float64
+
+	if c.queue != nil {
+		queueSize = c.queue.Size()
+		queueCapacity = c.queue.Capacity()
 	}
 
-	// Calcula taxa de sucesso
-	var successRate float64
-	totalProcessed := completed + failed + timeout
-	if totalProcessed > 0 {
-		successRate = float64(successCount) / float64(totalProcessed) * 100
+	if c.workerPool != nil {
+		poolStats := c.workerPool.GetStats()
+		workerUtilization = float64(poolStats.ActiveTasks) / float64(poolStats.TaskLimit) * 100
 	}
 
 	// Atualiza métricas
-	c.stats = &types.Metrics{
+	c.metrics = &types.Metrics{
 		Timestamp:         now,
 		QueueSize:         queueSize,
 		QueueCapacity:     queueCapacity,
-		ActiveWorkers:     poolStats.ActiveWorkers,
-		TotalWorkers:      poolStats.TotalWorkers,
-		TasksProcessed:    totalProcessed,
-		TasksFailed:       failed + timeout,
+		ActiveWorkers:     running,
+		TotalWorkers:      5, // TODO: tornar configurável
+		TasksProcessed:    processedCount,
+		TasksFailed:       failed,
 		TasksPending:      pending,
 		TasksRunning:      running,
 		TasksCompleted:    completed,
 		Throughput:        throughput,
 		AvgDuration:       avgDuration,
 		SuccessRate:       successRate,
-		QueueUtilization:  queueUtilization,
+		QueueUtilization:  float64(queueSize) / float64(queueCapacity) * 100,
 		WorkerUtilization: workerUtilization,
 	}
 
-	// Adiciona ao histórico
-	c.addToHistory(c.stats)
+	c.lastUpdate = now
 }
 
 // addToHistory adiciona métricas ao histórico
 func (c *Collector) addToHistory(metrics *types.Metrics) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	c.history = append(c.history, metrics)
 
 	// Mantém apenas as últimas medições
@@ -233,6 +257,7 @@ func (c *Collector) StartPeriodicUpdate(interval time.Duration) {
 
 		for range ticker.C {
 			c.updateMetrics()
+			c.addToHistory(c.metrics)
 		}
 	}()
 }

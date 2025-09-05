@@ -17,7 +17,7 @@ func main() {
 
 	// Configurações
 	baseURL := "http://localhost:8080"
-	totalTasks := 20
+	totalTasks := 30
 	concurrentTasks := 5
 	delayBetweenBatches := 2 * time.Second
 

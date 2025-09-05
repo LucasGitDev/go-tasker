@@ -21,6 +21,7 @@ func SetupRoutes(router *gin.Engine, handlers *Handlers) {
 
 		// Rotas de métricas e status
 		api.GET("/analytics", handlers.GetAnalytics)
+		api.GET("/timeline", handlers.GetTimeline)
 		api.GET("/status", handlers.GetSystemStatus)
 		api.GET("/queue", handlers.GetQueueStatus)
 		api.GET("/workers", handlers.GetWorkerPoolStatus)
@@ -30,6 +31,7 @@ func SetupRoutes(router *gin.Engine, handlers *Handlers) {
 	// Dashboard web
 	dashboardHandler := dashboard.NewDashboardHandler()
 	router.GET("/dashboard", dashboardHandler.ServeDashboardGin)
+	router.GET("/dashboard-timeline", dashboardHandler.ServeTimelineDashboardGin)
 
 	// Rota raiz
 	router.GET("/", func(c *gin.Context) {
@@ -44,6 +46,7 @@ func SetupRoutes(router *gin.Engine, handlers *Handlers) {
 				"workers":   "/api/v1/workers",
 				"health":    "/api/v1/health",
 				"dashboard": "/dashboard",
+				"timeline":  "/dashboard-timeline",
 			},
 		})
 	})

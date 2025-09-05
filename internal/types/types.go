@@ -44,6 +44,25 @@ type Worker struct {
 	LastTask *time.Time `json:"last_task,omitempty"`
 }
 
+// TaskEvent representa um evento na linha do tempo de uma tarefa
+type TaskEvent struct {
+	TaskID    string    `json:"task_id"`
+	EventType string    `json:"event_type"` // "created", "started", "checkpoint", "completed", "failed"
+	Timestamp time.Time `json:"timestamp"`
+	Message   string    `json:"message"`
+	Progress  int       `json:"progress,omitempty"`
+	WorkerID  string    `json:"worker_id,omitempty"`
+	Duration  string    `json:"duration,omitempty"`
+}
+
+// TaskTimeline representa a linha do tempo completa de uma tarefa
+type TaskTimeline struct {
+	TaskID   string      `json:"task_id"`
+	Events   []TaskEvent `json:"events"`
+	Duration string      `json:"duration"`
+	Status   TaskStatus  `json:"status"`
+}
+
 // Metrics representa as métricas agregadas do sistema
 type Metrics struct {
 	Timestamp         time.Time `json:"timestamp"`
@@ -81,4 +100,17 @@ type SystemStatus struct {
 	Uptime  string  `json:"uptime"`
 	Version string  `json:"version"`
 	Metrics Metrics `json:"metrics"`
+}
+
+// MetricsCollector define a interface para coleta de métricas
+type MetricsCollector interface {
+	AddTask(task *Task)
+	UpdateTask(task *Task)
+	GetTask(taskID string) (*Task, bool)
+	GetAllTasks() []*Task
+	GetMetrics() *Metrics
+	GetHistory() []*Metrics
+	GetSystemStatus() *SystemStatus
+	Cleanup()
+	StartPeriodicUpdate(interval time.Duration)
 }

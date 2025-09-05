@@ -2,204 +2,217 @@ package worker
 
 import (
 	"context"
-	"crypto/rand"
+	"fmt"
 	"log"
-	"math/big"
+	"math/rand"
 	"sync"
 	"time"
 
-	"go-tasker/internal/queue"
 	"go-tasker/internal/types"
 )
 
-// Worker representa um worker individual que processa tarefas
+// Worker representa um worker individual
 type Worker struct {
-	ID       string
-	queue    *queue.TaskQueue
-	config   *PoolConfig
-	ctx      context.Context
-	mu       sync.RWMutex
-	status   string
-	taskID   *string
-	started  time.Time
-	lastTask *time.Time
-	stats    *WorkerStats
+	ID          string
+	queue       chan *types.Task
+	collector   types.MetricsCollector
+	ctx         context.Context
+	cancel      context.CancelFunc
+	stats       *WorkerStats
+	mu          sync.RWMutex
+	currentTask *types.Task
+	startTime   time.Time
 }
 
-// WorkerStats representa estatísticas individuais do worker
+// WorkerStats contém estatísticas do worker
 type WorkerStats struct {
 	TasksProcessed int           `json:"tasks_processed"`
 	TasksFailed    int           `json:"tasks_failed"`
 	TotalDuration  time.Duration `json:"total_duration"`
-	LastTaskTime   *time.Time    `json:"last_task_time,omitempty"`
+	AvgDuration    time.Duration `json:"avg_duration"`
+	LastTaskTime   time.Time     `json:"last_task_time"`
+	Status         string        `json:"status"`
+	CurrentTaskID  string        `json:"current_task_id"`
+	TaskStartTime  time.Time     `json:"task_start_time"`
+	TaskProgress   int           `json:"task_progress"`
 }
 
 // NewWorker cria um novo worker
-func NewWorker(id string, taskQueue *queue.TaskQueue, config *PoolConfig, ctx context.Context) *Worker {
+func NewWorker(id string, queue chan *types.Task, collector types.MetricsCollector) *Worker {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &Worker{
-		ID:      id,
-		queue:   taskQueue,
-		config:  config,
-		ctx:     ctx,
-		status:  "idle",
-		started: time.Now(),
-		stats:   &WorkerStats{},
+		ID:        id,
+		queue:     queue,
+		collector: collector,
+		ctx:       ctx,
+		cancel:    cancel,
+		stats: &WorkerStats{
+			Status: "idle",
+		},
+		startTime: time.Now(),
 	}
 }
 
-// Start inicia o worker para processar tarefas
-func (w *Worker) Start(ctx context.Context) {
-	log.Printf("Worker %s started", w.ID)
+// Start inicia o worker
+func (w *Worker) Start() {
+	log.Printf("🚀 Worker %s iniciado", w.ID)
 
 	for {
 		select {
-		case <-ctx.Done():
-			log.Printf("Worker %s stopping", w.ID)
+		case <-w.ctx.Done():
+			log.Printf("🛑 Worker %s parando...", w.ID)
 			return
-		default:
-			w.processNextTask()
+		case task := <-w.queue:
+			if task != nil {
+				w.processNextTask(task)
+			}
 		}
 	}
 }
 
-// processNextTask processa a próxima tarefa da fila
-func (w *Worker) processNextTask() {
-	task, err := w.queue.Dequeue()
+// processNextTask processa a próxima tarefa
+func (w *Worker) processNextTask(task *types.Task) {
+	w.mu.Lock()
+	w.currentTask = task
+	w.stats.Status = "running"
+	w.stats.CurrentTaskID = task.ID
+	w.stats.TaskStartTime = time.Now()
+	w.stats.TaskProgress = 0
+	w.mu.Unlock()
+
+	log.Printf("📝 Worker %s iniciando tarefa %s", w.ID, task.ID)
+
+	// Atualiza o coletor com o status da tarefa
+	task.Status = types.TaskStatusRunning
+	w.collector.UpdateTask(task)
+
+	// Executa a tarefa
+	err := w.executeTask(task)
+
+	w.mu.Lock()
 	if err != nil {
-		// Fila vazia ou fechada, aguarda um pouco
-		time.Sleep(100 * time.Millisecond)
-		return
+		w.stats.TasksFailed++
+		w.stats.Status = "idle"
+		log.Printf("❌ Worker %s falhou na tarefa %s: %v", w.ID, task.ID, err)
+	} else {
+		w.stats.TasksProcessed++
+		w.stats.Status = "idle"
+		log.Printf("✅ Worker %s concluiu tarefa %s com sucesso", w.ID, task.ID)
 	}
 
-	w.setBusy(task.ID)
-	defer w.setIdle()
+	// Calcula duração da tarefa
+	taskDuration := time.Since(w.stats.TaskStartTime)
+	w.stats.TotalDuration += taskDuration
+	if w.stats.TasksProcessed > 0 {
+		w.stats.AvgDuration = w.stats.TotalDuration / time.Duration(w.stats.TasksProcessed)
+	}
+	w.stats.LastTaskTime = time.Now()
+	w.stats.CurrentTaskID = ""
+	w.stats.TaskProgress = 0
+	w.mu.Unlock()
 
-	log.Printf("Worker %s processing task %s", w.ID, task.ID)
-
-	// Processa a tarefa com timeout
-	startTime := time.Now()
-	success := w.executeTask(task)
-	duration := time.Since(startTime)
-
-	// Atualiza estatísticas
-	w.updateStats(success, duration)
-
-	if success {
-		log.Printf("Worker %s completed task %s in %v", w.ID, task.ID, duration)
+	// Atualiza o coletor com o resultado final
+	if err != nil {
+		task.Status = types.TaskStatusFailed
+		task.Error = err.Error()
 	} else {
-		log.Printf("Worker %s failed task %s in %v", w.ID, task.ID, duration)
+		task.Status = types.TaskStatusCompleted
+	}
+	w.collector.UpdateTask(task)
+
+	// Notifica o pool que a tarefa foi concluída
+	if collector, ok := w.collector.(interface{ TaskCompleted() }); ok {
+		collector.TaskCompleted()
 	}
 }
 
 // executeTask executa uma tarefa específica
-func (w *Worker) executeTask(task *types.Task) bool {
-	// Simula execução da tarefa com checkpoints
-	task.Status = types.TaskStatusRunning
-	now := time.Now()
-	task.StartedAt = &now
-
-	// Cria contexto com timeout
-	ctx, cancel := context.WithTimeout(w.ctx, w.config.TaskTimeout)
-	defer cancel()
+func (w *Worker) executeTask(task *types.Task) error {
+	log.Printf("⚡ Worker %s executando tarefa %s", w.ID, task.ID)
 
 	// Simula trabalho pesado com checkpoints
-	return w.simulateHeavyWork(ctx, task)
+	return w.simulateHeavyWork(task)
 }
 
 // simulateHeavyWork simula trabalho pesado com checkpoints
-func (w *Worker) simulateHeavyWork(ctx context.Context, task *types.Task) bool {
-	// Gera tempo aleatório para simular trabalho variável
-	randomInt, err := rand.Int(rand.Reader, big.NewInt(10))
-	if err != nil {
-		log.Printf("Error generating random time: %v", err)
-		randomInt = big.NewInt(5)
+func (w *Worker) simulateHeavyWork(task *types.Task) error {
+	// Duração base da tarefa (entre 3-8 segundos)
+	baseDuration := time.Duration(3+rand.Intn(6)) * time.Second
+
+	// Simula falha ocasional (10% de chance)
+	if rand.Float64() < 0.1 {
+		// Simula falha após algum tempo
+		failAfter := time.Duration(1+rand.Intn(3)) * time.Second
+		time.Sleep(failAfter)
+		log.Printf("💥 Worker %s falhou na tarefa %s após %v", w.ID, task.ID, failAfter)
+		return fmt.Errorf("falha simulada na tarefa %s", task.ID)
 	}
 
-	workDuration := time.Duration(randomInt.Int64()) * time.Second
+	// Simula progresso com checkpoints
+	checkpoints := []int{25, 50, 75, 100}
+	checkpointDuration := baseDuration / time.Duration(len(checkpoints))
 
-	// Simula checkpoints durante a execução
-	checkpoints := []types.Checkpoint{
-		{Timestamp: time.Now(), Progress: 25, Message: "Inicializando processamento"},
-		{Timestamp: time.Now().Add(workDuration / 4), Progress: 50, Message: "Processando dados"},
-		{Timestamp: time.Now().Add(workDuration / 2), Progress: 75, Message: "Finalizando operações"},
-		{Timestamp: time.Now().Add(workDuration), Progress: 100, Message: "Tarefa concluída"},
-	}
+	for i, checkpoint := range checkpoints {
+		// Simula trabalho entre checkpoints
+		time.Sleep(checkpointDuration)
 
-	task.Checkpoints = checkpoints
-	task.Progress = 0
+		// Atualiza progresso
+		w.mu.Lock()
+		w.stats.TaskProgress = checkpoint
+		w.mu.Unlock()
 
-	// Simula progresso incremental
-	for i := 0; i < len(checkpoints); i++ {
-		select {
-		case <-ctx.Done():
-			task.Status = types.TaskStatusTimeout
-			task.Error = "Task timeout"
-			return false
-		case <-time.After(workDuration / time.Duration(len(checkpoints))):
-			task.Progress = checkpoints[i].Progress
-			// Atualiza o coletor de métricas com o progresso
-			if w.queue != nil {
-				// Notifica progresso (implementar callback se necessário)
-			}
+		// Log do checkpoint
+		log.Printf("📊 Worker %s - Tarefa %s: %d%% concluído", w.ID, task.ID, checkpoint)
+
+		// Atualiza o coletor com o progresso
+		task.Status = types.TaskStatusRunning
+		task.Progress = checkpoint
+		w.collector.UpdateTask(task)
+
+		// Simula pequena variação no tempo
+		if i < len(checkpoints)-1 {
+			jitter := time.Duration(rand.Intn(500)) * time.Millisecond
+			time.Sleep(jitter)
 		}
 	}
 
-	// Simula sucesso ou falha (90% de sucesso)
-	success := randomInt.Int64() < 9 // 90% chance de sucesso
-
-	if success {
-		task.Status = types.TaskStatusCompleted
-		completedAt := time.Now()
-		task.CompletedAt = &completedAt
-		duration := completedAt.Sub(*task.StartedAt)
-		task.Duration = &duration
-	} else {
-		task.Status = types.TaskStatusFailed
-		task.Error = "Simulated failure"
-	}
-
-	return success
+	log.Printf("🎯 Worker %s - Tarefa %s concluída com sucesso em %v", w.ID, task.ID, baseDuration)
+	return nil
 }
 
 // setBusy marca o worker como ocupado
-func (w *Worker) setBusy(taskID string) {
+func (w *Worker) setBusy() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-
-	w.status = "busy"
-	w.taskID = &taskID
-	now := time.Now()
-	w.lastTask = &now
+	w.stats.Status = "running"
 }
 
 // setIdle marca o worker como ocioso
 func (w *Worker) setIdle() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-
-	w.status = "idle"
-	w.taskID = nil
+	w.stats.Status = "idle"
 }
 
 // IsBusy verifica se o worker está ocupado
 func (w *Worker) IsBusy() bool {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
-	return w.status == "busy"
+	return w.stats.Status == "running"
 }
 
 // GetStatus retorna o status atual do worker
 func (w *Worker) GetStatus() string {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
-	return w.status
+	return w.stats.Status
 }
 
-// GetTaskID retorna o ID da tarefa atual (se houver)
-func (w *Worker) GetTaskID() *string {
+// GetTaskID retorna o ID da tarefa atual
+func (w *Worker) GetTaskID() string {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
-	return w.taskID
+	return w.stats.CurrentTaskID
 }
 
 // GetStats retorna as estatísticas do worker
@@ -207,22 +220,23 @@ func (w *Worker) GetStats() *WorkerStats {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 
+	// Cria uma cópia para evitar race conditions
 	stats := *w.stats
 	return &stats
 }
 
 // updateStats atualiza as estatísticas do worker
-func (w *Worker) updateStats(success bool, duration time.Duration) {
+func (w *Worker) updateStats() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if success {
-		w.stats.TasksProcessed++
-	} else {
-		w.stats.TasksFailed++
+	if w.stats.TasksProcessed > 0 {
+		w.stats.AvgDuration = w.stats.TotalDuration / time.Duration(w.stats.TasksProcessed)
 	}
+}
 
-	w.stats.TotalDuration += duration
-	now := time.Now()
-	w.stats.LastTaskTime = &now
+// Stop para o worker
+func (w *Worker) Stop() {
+	log.Printf("🛑 Parando worker %s...", w.ID)
+	w.cancel()
 }
