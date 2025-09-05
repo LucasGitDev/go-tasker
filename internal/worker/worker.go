@@ -137,6 +137,10 @@ func (w *Worker) simulateHeavyWork(ctx context.Context, task *types.Task) bool {
 			return false
 		case <-time.After(workDuration / time.Duration(len(checkpoints))):
 			task.Progress = checkpoints[i].Progress
+			// Atualiza o coletor de métricas com o progresso
+			if w.queue != nil {
+				// Notifica progresso (implementar callback se necessário)
+			}
 		}
 	}
 

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"go-tasker/internal/dashboard"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -25,6 +27,10 @@ func SetupRoutes(router *gin.Engine, handlers *Handlers) {
 		api.GET("/health", handlers.HealthCheck)
 	}
 
+	// Dashboard web
+	dashboardHandler := dashboard.NewDashboardHandler()
+	router.GET("/dashboard", dashboardHandler.ServeDashboardGin)
+
 	// Rota raiz
 	router.GET("/", func(c *gin.Context) {
 		c.JSON(200, gin.H{
@@ -37,6 +43,7 @@ func SetupRoutes(router *gin.Engine, handlers *Handlers) {
 				"queue":     "/api/v1/queue",
 				"workers":   "/api/v1/workers",
 				"health":    "/api/v1/health",
+				"dashboard": "/dashboard",
 			},
 		})
 	})

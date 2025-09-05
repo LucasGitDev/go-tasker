@@ -39,6 +39,15 @@ func (h *Handlers) CreateTask(c *gin.Context) {
 		return
 	}
 
+	// Valida a requisição
+	if validationErrors := ValidateTaskRequest(req.ID); len(validationErrors) > 0 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":   "Validation failed",
+			"details": validationErrors,
+		})
+		return
+	}
+
 	// Verifica se a fila está cheia
 	if h.queue.IsFull() {
 		c.JSON(http.StatusTooManyRequests, gin.H{
@@ -79,6 +88,15 @@ func (h *Handlers) CreateTask(c *gin.Context) {
 // GetTask retorna o status de uma tarefa específica
 func (h *Handlers) GetTask(c *gin.Context) {
 	taskID := c.Param("id")
+
+	// Valida o ID da tarefa
+	if validationErrors := ValidateTaskID(taskID); len(validationErrors) > 0 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":   "Invalid task ID",
+			"details": validationErrors,
+		})
+		return
+	}
 
 	task, exists := h.collector.GetTask(taskID)
 	if !exists {
@@ -127,6 +145,15 @@ func (h *Handlers) GetTasks(c *gin.Context) {
 	limit, err := strconv.Atoi(limitStr)
 	if err != nil || limit < 1 || limit > 100 {
 		limit = 50
+	}
+
+	// Valida parâmetros de paginação
+	if validationErrors := ValidatePaginationParams(page, limit); len(validationErrors) > 0 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":   "Invalid pagination parameters",
+			"details": validationErrors,
+		})
+		return
 	}
 
 	allTasks := h.collector.GetAllTasks()

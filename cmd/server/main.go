@@ -13,35 +13,39 @@ import (
 	"go-tasker/internal/queue"
 	"go-tasker/internal/worker"
 
+	"go-tasker/internal/config"
+
 	"github.com/gin-gonic/gin"
 )
 
 func main() {
 	log.Println("🚀 Iniciando Go-Tasker...")
 
-	// Configurações do sistema
-	queueSize := getEnvInt("QUEUE_SIZE", 100)
-	workerPoolSize := getEnvInt("WORKER_POOL_SIZE", 5)
-	taskTimeout := getEnvDuration("TASK_TIMEOUT", 30*time.Second)
-	port := getEnv("PORT", "8080")
+	// Carrega configuração do sistema
+	cfg := config.LoadFromEnv()
+
+	// Valida configuração
+	if errors := cfg.Validate(); len(errors) > 0 {
+		log.Fatalf("❌ Erro na configuração: %v", errors)
+	}
 
 	log.Printf("📊 Configurações: Fila=%d, Workers=%d, Timeout=%v",
-		queueSize, workerPoolSize, taskTimeout)
+		cfg.Queue.Size, cfg.Worker.PoolSize, cfg.Worker.TaskTimeout)
 
 	// Cria a fila de tarefas
-	taskQueue := queue.NewTaskQueue(queueSize)
-	log.Printf("✅ Fila criada com capacidade %d", queueSize)
+	taskQueue := queue.NewTaskQueue(cfg.Queue.Size)
+	log.Printf("✅ Fila criada com capacidade %d", cfg.Queue.Size)
 
 	// Cria o pool de workers
 	workerConfig := &worker.PoolConfig{
-		Size:        workerPoolSize,
-		TaskTimeout: taskTimeout,
-		IdleTimeout: 60 * time.Second,
-		MaxRetries:  3,
+		Size:        cfg.Worker.PoolSize,
+		TaskTimeout: cfg.Worker.TaskTimeout,
+		IdleTimeout: cfg.Worker.IdleTimeout,
+		MaxRetries:  cfg.Worker.MaxRetries,
 	}
 
 	workerPool := worker.NewWorkerPool(workerConfig, taskQueue)
-	log.Printf("✅ Pool de workers criado com %d workers", workerPoolSize)
+	log.Printf("✅ Pool de workers criado com %d workers", cfg.Worker.PoolSize)
 
 	// Cria o coletor de métricas
 	collector := metrics.NewCollector(taskQueue, workerPool)
@@ -76,8 +80,8 @@ func main() {
 
 	// Inicia o servidor em uma goroutine
 	go func() {
-		log.Printf("🌐 Servidor iniciando na porta %s", port)
-		if err := router.Run(":" + port); err != nil {
+		log.Printf("🌐 Servidor iniciando na porta %s", cfg.Server.Port)
+		if err := router.Run(":" + cfg.Server.Port); err != nil {
 			log.Fatalf("❌ Erro ao iniciar servidor: %v", err)
 		}
 	}()
@@ -101,32 +105,4 @@ func main() {
 	log.Println("✅ Cleanup concluído")
 
 	log.Println("🎉 Go-Tasker encerrado com sucesso!")
-}
-
-// getEnv retorna uma variável de ambiente ou valor padrão
-func getEnv(key, defaultValue string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return defaultValue
-}
-
-// getEnvInt retorna uma variável de ambiente como int ou valor padrão
-func getEnvInt(key string, defaultValue int) int {
-	if value := os.Getenv(key); value != "" {
-		if intValue, err := time.ParseDuration(value); err == nil {
-			return int(intValue)
-		}
-	}
-	return defaultValue
-}
-
-// getEnvDuration retorna uma variável de ambiente como Duration ou valor padrão
-func getEnvDuration(key string, defaultValue time.Duration) time.Duration {
-	if value := os.Getenv(key); value != "" {
-		if duration, err := time.ParseDuration(value); err == nil {
-			return duration
-		}
-	}
-	return defaultValue
 }
